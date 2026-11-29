@@ -29,7 +29,7 @@
 ; Interface contract. These names are USED here but must be DECLARED by the
 ; including model, either as a widget or in its own globals [...]:
 ;   dt, mean-desired-speed, desired-speed-sd, noise-strength,
-;   relative-anticipation?, show-trails?
+;   relative-anticipation?, show-trails?, show-arrows?
 ;
 ; Required hook. Every including model must define this procedure. It runs in
 ; pedestrian context inside finalize-next-state, after joint contact and the goal-disk test,
@@ -44,7 +44,8 @@
 ;
 ; Per-pedestrian steering options (set by scenarios, off by default):
 ;   waypoints  list of [x y] visited in order before goal-x/goal-y
-;   stop-x     false, or an x the pedestrian brakes to and waits at
+;   stop-x/y   false, or a stop coordinate along the active walking axis
+;   stop-direction   +1 or -1 for a detour; otherwise use travel-direction
 ;
 ; Order of one integration step (ped-step):
 ;   1. update-desired-direction   e_i from position, waypoints and goal
@@ -103,8 +104,9 @@ pedestrians-own [
   travel-direction             ; +1 right, -1 left; fixed for each pedestrian
   next-wrap-count              ; buffered seam crossings, committed once per step
   waypoints                    ; remaining [x y] waypoints before the goal
-  stop-x                       ; false, or x-coordinate to stop at (e.g. red light)
-  drive-factor                 ; scales desired speed near stop-x; otherwise 1
+  stop-x stop-y                ; at most one numeric stop coordinate, both false on green
+  stop-direction               ; local approach sign on a detour; 0 uses travel-direction
+  drive-factor                 ; scales desired speed near a stop line; otherwise 1
   birth-seconds                ; creation time, for travel times
   started?                     ; has reached half its desired speed once
   slow-seconds                 ; time spent below stop-speed after starting
@@ -174,16 +176,20 @@ to ped-step
   ; Separate passes ensure everyone uses the same time-t state. Resolve contact
   ; jointly on candidate paths before checking exits or committing any motion.
   ; Ordered passes also avoid introducing random ask order.
-  foreach sort pedestrians [p -> ask p [update-desired-direction]]
-  foreach sort pedestrians [p -> ask p [calculate-acceleration]]
-  foreach sort pedestrians [p -> ask p [propose-next-state]]
+  let people sort pedestrians
+  foreach people [p -> ask p [update-desired-direction]]
+  ; Positions, velocities and desired directions are fixed in this pass.
+  let states map [p -> [force-state] of p] people
+  let view-cosine cos view-half-angle
+  foreach people [p -> ask p [calculate-acceleration-from states view-cosine]]
+  foreach people [p -> ask p [propose-next-state]]
   resolve-pedestrian-contacts
-  foreach sort pedestrians [p -> ask p [finalize-next-state]]
+  foreach people [p -> ask p [finalize-next-state]]
   ; Capture departures too: commit-next-state may remove them immediately.
   ; Each row is [who start-x start-y end-x end-y]; the end is not wrapped, so
   ; a seam crossing still looks like one continuous straight move.
-  set last-step-paths map [p -> [(list who previous-x previous-y step-end-x step-end-y)] of p] sort pedestrians
-  foreach sort pedestrians [p -> ask p [commit-next-state]]
+  set last-step-paths map [p -> [(list who previous-x previous-y step-end-x step-end-y)] of p] people
+  foreach people [p -> ask p [commit-next-state]]
   set elapsed-seconds elapsed-seconds + dt
   tick                        ; one tick = one integration step
 end
@@ -192,7 +198,7 @@ end
 ; initial-x/y: start position; target-x/y: goal; assigned-direction: +1 or -1.
 ; Velocities start at zero, so everyone starts from rest.
 to initialize-pedestrian [initial-x initial-y target-x target-y assigned-direction]
-  set shape "circle"
+  set shape pedestrian-marker-shape
   set size 2 * body-radius     ; radius is used for wall contact, not pair forces
   setxy initial-x initial-y
   set goal-x target-x
@@ -205,6 +211,8 @@ to initialize-pedestrian [initial-x initial-y target-x target-y assigned-directi
   set returned? false
   set waypoints []
   set stop-x false
+  set stop-y false
+  set stop-direction 0
   set birth-seconds elapsed-seconds
   set started? false
   set slow-seconds 0
@@ -273,7 +281,7 @@ to update-desired-direction
     set ex 0
     set ey 0
   ]
-  ; Near stop-x the desired speed becomes gap / (4 tau). For one-dimensional,
+  ; Near a stop line the desired speed becomes gap / (4 tau). For one-dimensional,
   ; uncapped, unforced motion this gives a critically damped gap equation.
   ; (With gap g and speed -g', the driving term gives
   ;  g'' + g'/tau + g/(4 tau^2) = 0, whose characteristic polynomial has the
@@ -283,19 +291,26 @@ to update-desired-direction
   ; red-light constraint; this factor supplies smooth approach braking.
   ; e stays a unit vector, so the field-of-view weighting of Eq. (5) is unchanged.
   set drive-factor 1
-  if is-number? stop-x and ex != 0 [
-    ; gap is the signed distance still to walk to the stop line along the
-    ; direction of travel (negative once past it).
-    let gap (stop-x - xcor) * (ifelse-value (ex > 0) [1] [-1])
-    ; Clamp to [-1, 1]: far from the line the pedestrian walks normally; a
-    ; pedestrian past the line is driven back at most at full desired speed.
-    set drive-factor max (list -1 (min (list 1 (gap / (4 * tau * desired-speed)))))
+  if is-number? stop-x or is-number? stop-y [
+    let x-axis? is-number? stop-x
+    let along-direction ifelse-value x-axis? [ex] [ey]
+    if along-direction != 0 [
+      let gap ifelse-value x-axis? [stop-x - xcor] [stop-y - ycor]
+      set gap gap * (ifelse-value (along-direction > 0) [1] [-1])
+      set drive-factor max (list -1 (min (list 1 (gap / (4 * tau * desired-speed)))))
+    ]
   ]
 end
 
 ; Equations (2), (4), (5), (6).
 ; Writes the total acceleration a_i of the preferred velocity into ax, ay.
 to calculate-acceleration
+  ; Direct calls outside ped-step also read the current state.
+  let states map [p -> [force-state] of p] sort other pedestrians
+  calculate-acceleration-from states (cos view-half-angle)
+end
+
+to calculate-acceleration-from [states view-cosine]
   ; Equation (2): relax towards the desired velocity v0 * e within tau.
   ; drive-factor is exactly 1 unless a stop line is active (x * 1 = x exactly).
   set ax (desired-speed * drive-factor * ex - vx) / tau
@@ -303,20 +318,18 @@ to calculate-acceleration
 
   ; Pair repulsion from every other pedestrian, in a fixed (sorted) order so
   ; floating-point sums are reproducible.
-  foreach sort other pedestrians [other-person ->
-    let force pair-force other-person
-    let fx item 0 force
-    let fy item 1 force
-    let magnitude vector-length fx fy
-    let weight rear-weight
-    ; Equation (5) uses MINUS the force in its dot product.
-    ; -f points from i towards j, so this tests whether j lies within the
-    ; view half-angle phi around the walking direction e_i. People in view get
-    ; the full force; people behind get rear-weight (c = 0.5) of it.
-    if ex * (- fx) + ey * (- fy) >= magnitude * cos view-half-angle
-      [set weight 1]
-    set ax ax + weight * fx
-    set ay ay + weight * fy
+  foreach states [state ->
+    if first state != self [
+      let force pair-force-from state
+      let fx item 0 force
+      let fy item 1 force
+      let magnitude vector-length fx fy
+      let weight rear-weight
+      ; Equation (5) uses -f (from i towards j) for the field of view.
+      if ex * (- fx) + ey * (- fy) >= magnitude * view-cosine [set weight 1]
+      set ax ax + weight * fx
+      set ay ay + weight * fy
+    ]
   ]
 
   ; Equation (4): walls are always perceived (no direction weighting).
@@ -337,22 +350,29 @@ end
 ; move within the anticipation time T. The equipotential lines of the
 ; potential are ellipses with foci at j's current and predicted positions.
 to-report pair-force [other-person]
-  let qx xcor - [xcor] of other-person
+  report pair-force-from [force-state] of other-person
+end
+
+; [pedestrian x y u v]. For relative anticipation u,v are actual velocity.
+; For original anticipation they are the predicted displacement T |v_j| e_j.
+to-report force-state
+  if active-relative-anticipation? [report (list self xcor ycor vx vy)]
+  let distance-ahead (vector-length vx vy) * anticipation-time
+  report (list self xcor ycor (distance-ahead * ex) (distance-ahead * ey))
+end
+
+to-report pair-force-from [state]
+  let qx xcor - item 1 state
   if active-periodic? [set qx periodic-delta-x qx]   ; nearest periodic image
-  let qy ycor - [ycor] of other-person
-  let sx 0
-  let sy 0
-  ifelse active-relative-anticipation? [
+  let qy ycor - item 2 state
+  let sx item 3 state
+  let sy item 4 state
+  if active-relative-anticipation? [
     ; Relative-velocity anticipation (elliptical specification II, Eq. 12,
     ; Johansson, Helbing & Shukla). Both velocities are actual time-t vectors.
     ; q = x_i - x_j, so the predicted relative displacement is q - T(v_j-v_i).
-    set sx anticipation-time * ([vx] of other-person - vx)
-    set sy anticipation-time * ([vy] of other-person - vy)
-  ] [
-    ; Original 1995/report formulation: speed magnitude times desired direction.
-    let other-speed vector-length ([vx] of other-person) ([vy] of other-person)
-    set sx other-speed * anticipation-time * [ex] of other-person
-    set sy other-speed * anticipation-time * [ey] of other-person
+    set sx anticipation-time * (sx - vx)
+    set sy anticipation-time * (sy - vy)
   ]
   report elliptical-force qx qy sx sy
 end
@@ -491,12 +511,8 @@ to apply-wall-contact
   let raw-y next-y
   let planes []
   ; A red stop line is an explicit scenario boundary, not an extra social force.
-  ; The allowed side is behind the line: normal-x points against travel.
-  if is-number? stop-x [
-    let normal-x (- travel-direction)
-    if normal-x * next-x < normal-x * stop-x - 1e-10
-      [set planes (list (list normal-x 0 (normal-x * stop-x)))]
-  ]
+  let stop-plane violated-stop-plane next-x next-y
+  if stop-plane != false [set planes (list stop-plane)]
   let finished? false
   let attempts 0
   while [not finished?] [
@@ -540,6 +556,11 @@ to apply-wall-contact
           [if item 0 candidate < item 0 contact [set contact candidate]]
       ]
     ]
+    ; A wall projection can slide an initially safe endpoint beyond a curb.
+    if contact = false and not empty? planes [
+      set stop-plane violated-stop-plane next-x next-y
+      if stop-plane != false [set contact fput 1 stop-plane]
+    ]
     ifelse contact = false
       [set finished? true]
       [
@@ -552,6 +573,25 @@ to apply-wall-contact
           [error "Could not resolve wall constraints. Review geometry and initial clearance."]
       ]
   ]
+end
+
+; A red curb blocks travel beyond the coordinate on its walking axis.
+; Return the violated half-plane [nx ny c], with nx*x + ny*y >= c.
+to-report violated-stop-plane [px py]
+  if is-number? stop-x [
+    let nx (- stop-approach-direction)
+    if nx * px < nx * stop-x - 1e-10 [report (list nx 0 (nx * stop-x))]
+  ]
+  if is-number? stop-y [
+    let ny (- stop-approach-direction)
+    if ny * py < ny * stop-y - 1e-10 [report (list 0 ny (ny * stop-y))]
+  ]
+  report false
+end
+
+to-report stop-approach-direction
+  if stop-direction = 1 or stop-direction = -1 [report stop-direction]
+  report travel-direction
 end
 
 ; Euclidean projection onto an intersection of half-planes nx*x + ny*y >= c.
@@ -654,6 +694,14 @@ to-report swept-capsule-contact [from-x from-y to-x to-y wall]
   let move-y to-y - from-y
   let seg-x x2 - x1
   let seg-y y2 - y1
+  ; Even an infinite wall on this line cannot be hit if its perpendicular
+  ; distance exceeds the radius plus the whole move along that axis. Give
+  ; the exact solver near-boundary cases (including its contact tolerances).
+  if abs move-x <= 1 and abs move-y <= 1 [
+    let padded-radius body-radius + 1e-8
+    if seg-x = 0 and abs (from-x - x1) > padded-radius + abs move-x [report false]
+    if seg-y = 0 and abs (from-y - y1) > padded-radius + abs move-y [report false]
+  ]
   let length-squared seg-x * seg-x + seg-y * seg-y
   ; Already inside the capsule at the start (should not happen in a valid
   ; state): report an immediate contact pushing straight outwards.
@@ -772,7 +820,13 @@ to commit-next-state
   ifelse show-trails? and next-wrap-count = 0 [pen-down] [pen-up]
   setxy next-x next-y
   ; Face the direction of motion; keep the old heading when (nearly) still.
-  if vector-length vx vy > epsilon [set heading atan vx vy]
+  if speed > epsilon [set heading atan vx vy]
+  let marker pedestrian-marker-shape
+  if shape != marker [set shape marker]
+end
+
+to-report pedestrian-marker-shape
+  report ifelse-value show-arrows? ["arrow"] ["circle"]
 end
 
 ; ---------------------------------------------------------------- geometry helpers

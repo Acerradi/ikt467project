@@ -7,7 +7,7 @@
 ; Pedestrians start on one or both sides and must pass the door to reach the
 ; far end. Shared model: ../core/pedestrians.nls (forces, integration, walls).
 ; Interface variables: dt, mean-desired-speed, desired-speed-sd,
-; noise-strength, simulation-seed, show-trails?, relative-anticipation?,
+; noise-strength, simulation-seed, show-trails?, show-arrows?, relative-anticipation?,
 ; run-checks?, log-csv?, door-width, room-width, initial-per-side,
 ; spawn-rate, two-sided?.
 ;
@@ -15,8 +15,8 @@
 ; y = hall-bottom (1.5) and y = hall-top. A dividing wall at x = 10 has a
 ; door-width opening centred between the walls. Exit planes at x = 1 and 19.
 ;
-; Steering: every pedestrian gets the middle of the door as a waypoint, so it
-; heads for the opening first and then for its goal on the far side.
+; Steering: aim through the opening as close as possible to the straight
+; route from the current position to the far goal, allowing for body radius.
 ; Observations: the order of passages (door-sequence) shows whether the two
 ; sides alternate or one side goes through in a block.
 
@@ -24,6 +24,7 @@ __includes [ "../core/pedestrians.nls" "../core/contact.nls" "../core/checks.nls
 
 globals [
   door-x door-center-y    ; door plane and the middle of the opening
+  door-usable-half-width  ; lateral range for a pedestrian centre, set with the walls
   door-sequence           ; one entry per passage in order: +1 rightwards, -1 leftwards
   emptied-seconds         ; time the corridor first became empty, or false
 ]
@@ -44,6 +45,7 @@ to setup
   set open-right hall-length - 1
   set door-x hall-length / 2
   set door-center-y (hall-bottom + hall-top) / 2
+  set door-usable-half-width max (list 0 (door-width / 2 - body-radius))
   resize-world 0 hall-length 0 (ceiling (hall-top + 1.5))
   set-topology false false
   ; Two corridor walls and the dividing wall, interrupted by the door.
@@ -120,19 +122,40 @@ to-report random-room-y
   report random-between (hall-bottom + 0.75) (hall-top - 0.75)
 end
 
-; A pedestrian heading for the far end via the middle of the door.
+; A pedestrian heading for the far end via a point inside the opening.
 to add-pedestrian [x y direction]
   let target-y random-room-y
   create-pedestrians 1 [
     initialize-pedestrian x y (ifelse-value (direction = 1) [open-right] [open-left])
       target-y direction
-    set waypoints (list (list door-x door-center-y))
-    set door-side ifelse-value (xcor < door-x) [-1] [1]
+    update-door-waypoint
     ; initialize-pedestrian aimed at the goal; re-aim at the door waypoint.
     update-desired-direction
     set heading atan ex ey
   ]
   set spawned-count spawned-count + 1
+end
+
+; At creation and after each move, prepare the route for the next step.
+; On the destination side the far goal is the only target.
+to update-door-waypoint
+  set door-side ifelse-value (xcor < door-x) [-1] [1]
+  ifelse (door-x - xcor) * travel-direction > 0
+    [set waypoints (list (list door-x route-through-door-y))]
+    [set waypoints []]
+end
+
+; Intersect the line from the current position to the goal with the door plane.
+; If it passes too close to a post, use the nearest body-clear point.
+to-report route-through-door-y
+  let route-y ycor
+  if goal-x != xcor [
+    let fraction (door-x - xcor) / (goal-x - xcor)
+    set route-y ycor + fraction * (goal-y - ycor)
+  ]
+  let lower door-center-y - door-usable-half-width
+  let upper door-center-y + door-usable-half-width
+  report max (list lower (min (list route-y upper)))
 end
 
 ; Record every passage through the door plane in within-step time order.
@@ -159,14 +182,7 @@ to track-door
     ifelse-value (item 0 a = item 0 b)
       [item 1 a < item 1 b] [item 0 a < item 0 b]] crossings
   foreach crossings [event -> set door-sequence lput (item 2 event) door-sequence]
-  foreach sort pedestrians [p -> ask p [
-    let side ifelse-value (xcor < door-x) [-1] [1]
-    set door-side side
-    ; Not through yet (or pushed back): keep steering for the opening, so
-    ; nobody walks straight at the wall beside it.
-    if side != travel-direction and empty? waypoints
-      [set waypoints (list (list door-x door-center-y))]
-  ]]
+  foreach sort pedestrians [p -> ask p [update-door-waypoint]]
 end
 
 ; Total number of door passages so far (both directions).
@@ -210,7 +226,8 @@ end
     <slider x="10" y="280" width="235" height="50" display="simulation-seed" variable="simulation-seed" min="0" max="1000" step="1" default="42" direction="Horizontal" units="setup" />
     <switch x="10" y="335" width="235" height="40" on="true" variable="relative-anticipation?" display="relative-anticipation?" />
     <switch x="10" y="380" width="235" height="40" on="true" variable="run-checks?" display="run-checks?" />
-    <switch x="10" y="425" width="235" height="40" on="false" variable="show-trails?" display="show-trails?" />
+    <switch x="10" y="425" width="115" height="40" on="false" variable="show-trails?" display="show-trails?" />
+    <switch x="130" y="425" width="115" height="40" on="false" variable="show-arrows?" display="show-arrows?" />
     <switch x="10" y="470" width="235" height="40" on="false" variable="log-csv?" display="log-csv?" />
     <slider x="10" y="520" width="235" height="50" display="door-width" variable="door-width" min="0.6" max="3" step="0.05" default="1.2" direction="Horizontal" units="m" />
     <slider x="10" y="575" width="235" height="50" display="room-width" variable="room-width" min="3" max="12" step="0.5" default="6" direction="Horizontal" units="m" />
@@ -267,10 +284,17 @@ end
 A 20 m corridor (`room-width` wide) is divided at x = 10 m by a wall with one
 door opening of `door-width`. `initial-per-side` pedestrians start on the left
 (walking right, orange) and, with `two-sided?`, as many on the right (walking
-left, blue). `spawn-rate` adds arrivals at the ends. Everyone steers for the
-middle of the door (a waypoint) and then for a random point at the far end.
+left, blue). `spawn-rate` adds arrivals at the ends. Each pedestrian gets a
+random destination at the far end. On each approach step, the pedestrian aims
+where the line from its current position to that destination meets the doorway.
+If the line passes outside the usable opening, it aims 0.2 m inside the nearer
+post. When its centre is less than 0.5 m from this waypoint, it steers toward
+the final destination for that step. On or beyond the door plane it heads for
+the final destination. If pushed back, it computes a fresh doorway target.
 
 ## WHAT TO LOOK FOR
+
+Turn on show-arrows? to see each pedestrian's direction of motion. Stopped pedestrians keep their last heading.
 
 Expected: pedestrians slow down or wait while someone is in the door; with a
 crowd on both sides, passages alternate between directions. `alternation` is
@@ -296,7 +320,7 @@ must stay 0.2 m from each post). At every passable width the crowd pressing
 at the door squeezes people to 0.10-0.20 m apart, and a few pass-throughs
 occurred: the soft pair repulsion alone does not stop crowd pressure.
 The current 0.5 m constraint prevents these overlaps; these historical flow
-and alternation figures must be remeasured with the constraint enabled.
+and alternation figures also predate the individual doorway targets.
 
 ## SHARED MODEL
 
@@ -329,6 +353,17 @@ travel times.
     </shape>
     <shape name="circle" rotatable="false" editableColorIndex="0">
       <circle x="0" y="0" diameter="300" filled="true" marked="true" color="-1920102913" />
+    </shape>
+    <shape name="arrow" rotatable="true" editableColorIndex="0">
+      <polygon color="-1920102913" filled="true" marked="true">
+        <point x="150" y="0" />
+        <point x="0" y="150" />
+        <point x="105" y="150" />
+        <point x="105" y="293" />
+        <point x="195" y="293" />
+        <point x="195" y="150" />
+        <point x="300" y="150" />
+      </polygon>
     </shape>
   </turtleShapes>
   <linkShapes />

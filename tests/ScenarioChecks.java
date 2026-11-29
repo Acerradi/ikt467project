@@ -70,8 +70,56 @@ public class ScenarioChecks {
             + "remove inward motion and keep v = cap(w).");
     }
 
+    private static void doorWaypointChecks() throws Exception {
+        // Editing the width slider takes effect when setup rebuilds the walls.
+        world.command("set room-width 6 set door-width 2 set initial-per-side 0 set spawn-rate 0 setup "
+            + "set door-width 3 "
+            + "add-pedestrian 9 2.1 1 add-pedestrian 11 6.9 -1 add-pedestrian 9 4.7 1");
+        // The first two direct routes hit opposite jambs. The third fits through.
+        require("all? pedestrians [length waypoints = 1]", "Each approach needs one door target");
+        require("all? pedestrians with [ycor = 2.1] "
+            + "[abs (item 1 first waypoints - (door-center-y - 1 + body-radius)) < 1e-10]",
+            "Rightward approach did not target the lower usable edge");
+        require("all? pedestrians with [ycor = 6.9] "
+            + "[abs (item 1 first waypoints - (door-center-y + 1 - body-radius)) < 1e-10]",
+            "Leftward approach did not target the upper usable edge");
+        require("all? pedestrians with [ycor = 4.7] [abs (item 1 first waypoints "
+            + "- (ycor + (goal-y - ycor) * (door-x - xcor) / (goal-x - xcor))) < 1e-10]",
+            "An unobstructed straight route was deflected");
+
+        // Move the two original edge walkers to the opposite edges before crossing.
+        world.command("ask pedestrians with [ycor = 4.7] [die] "
+            + "ask pedestrians [set ycor door-center-y + travel-direction * 1.6] "
+            + "track-door ask pedestrians [update-desired-direction]");
+        require("all? pedestrians [abs (item 1 first waypoints - (door-center-y "
+            + "+ travel-direction * (1 - body-radius))) < 1e-10 and travel-direction * ey < 0]",
+            "Lateral displacement did not redirect the walker to the new usable edge");
+        world.command("ask pedestrians [setxy (door-x + travel-direction * 2) door-center-y] track-door");
+        require("all? pedestrians [empty? waypoints]", "A walker beyond the door still steers back to it");
+        world.command("ask pedestrians [setxy (door-x - travel-direction) "
+            + "(door-center-y + travel-direction * 0.4) set goal-y door-center-y] track-door");
+        // From 1 m before the doorway the far exit is 10 m away. The straight
+        // line has covered one tenth of its 0.4 m lateral displacement at the door.
+        require("all? pedestrians [length waypoints = 1 and abs (item 1 first waypoints "
+            + "- (door-center-y + travel-direction * 0.36)) < 1e-10]",
+            "A pushed-back walker did not use its new approach to the door");
+
+        // At exactly 0.5 m the waypoint remains active. Just inside it the
+        // shared steering rule switches to the final goal, which is above it.
+        world.command("ask pedestrians [setxy (door-x - travel-direction * 0.5) "
+            + "(door-center-y + 1 - body-radius) set goal-y door-center-y + 2] "
+            + "track-door ask pedestrians [update-desired-direction]");
+        require("all? pedestrians [length waypoints = 1 and ex = travel-direction and abs ey < 1e-10]",
+            "Door target released at exactly the waypoint radius");
+        world.command("ask pedestrians [set xcor door-x - travel-direction * 0.49] "
+            + "track-door ask pedestrians [update-desired-direction]");
+        require("all? pedestrians [empty? waypoints and ey > 0]",
+            "A walker inside the waypoint radius did not steer toward its final goal");
+    }
+
     private static void doorChecks() throws Exception {
         open("scenarios/Door.nlogox");
+        doorWaypointChecks();
         // A lone walker starting next to the wall must steer through the opening.
         world.command("set door-width 1.2 set initial-per-side 0 set spawn-rate 0 setup "
             + "add-pedestrian 3 2.2 1 repeat 1500 [go]");

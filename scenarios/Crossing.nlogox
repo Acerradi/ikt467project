@@ -8,7 +8,7 @@
 ; an object: it emerges from where the walls and the flows are placed.
 ; Shared model: ../core/pedestrians.nls.
 ; Interface variables: dt, mean-desired-speed, desired-speed-sd,
-; noise-strength, simulation-seed, show-trails?, relative-anticipation?,
+; noise-strength, simulation-seed, show-trails?, show-arrows?, relative-anticipation?,
 ; run-checks?, log-csv?, corridor-width, horizontal-rate, vertical-rate,
 ; two-way?.
 ;
@@ -215,7 +215,8 @@ end
     <slider x="10" y="280" width="235" height="50" display="simulation-seed" variable="simulation-seed" min="0" max="1000" step="1" default="42" direction="Horizontal" units="setup" />
     <switch x="10" y="335" width="235" height="40" on="true" variable="relative-anticipation?" display="relative-anticipation?" />
     <switch x="10" y="380" width="235" height="40" on="true" variable="run-checks?" display="run-checks?" />
-    <switch x="10" y="425" width="235" height="40" on="false" variable="show-trails?" display="show-trails?" />
+    <switch x="10" y="425" width="115" height="40" on="false" variable="show-trails?" display="show-trails?" />
+    <switch x="130" y="425" width="115" height="40" on="false" variable="show-arrows?" display="show-arrows?" />
     <switch x="10" y="470" width="235" height="40" on="false" variable="log-csv?" display="log-csv?" />
     <slider x="10" y="520" width="235" height="50" display="corridor-width" variable="corridor-width" min="1" max="10" step="0.5" default="4" direction="Horizontal" units="m" />
     <slider x="10" y="575" width="235" height="50" display="horizontal-rate" variable="horizontal-rate" min="0" max="3" step="0.1" default="0.8" direction="Horizontal" units="attempts/s" />
@@ -277,6 +278,8 @@ is not an object: it is where the two flows share the central square.
 
 ## WHAT TO LOOK FOR
 
+Turn on show-arrows? to see each pedestrian's direction of motion. Stopped pedestrians keep their last heading.
+
 The question is how the crossing affects walking speed and travel time, and
 whether pedestrians get through without stopping.
 
@@ -331,6 +334,17 @@ travel times.
     </shape>
     <shape name="circle" rotatable="false" editableColorIndex="0">
       <circle x="0" y="0" diameter="300" filled="true" marked="true" color="-1920102913" />
+    </shape>
+    <shape name="arrow" rotatable="true" editableColorIndex="0">
+      <polygon color="-1920102913" filled="true" marked="true">
+        <point x="150" y="0" />
+        <point x="0" y="150" />
+        <point x="105" y="150" />
+        <point x="105" y="293" />
+        <point x="195" y="293" />
+        <point x="195" y="150" />
+        <point x="300" y="150" />
+      </polygon>
     </shape>
   </turtleShapes>
   <linkShapes />

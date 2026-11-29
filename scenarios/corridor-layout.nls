@@ -1,0 +1,172 @@
+; Layout of the configurable 60 m corridor. Validation runs before clear-all
+; so a mistyped layout leaves the running model available for correction.
+to-report feature-half-width
+  report 2  ; roads and crossing corridors each span 4 m along the main hall
+end
+
+to-report corridor-layout-plan
+  let plan layout-inputs
+  validate-corridor-layout plan
+  report plan
+end
+
+to-report layout-inputs
+  let doors layout-positions door-positions "door-positions"
+  let lights layout-positions light-positions "light-positions"
+  let crossings layout-positions crossing-positions "crossing-positions"
+  report (list doors lights crossings)
+end
+
+to-report active-corridor-layout
+  report (list (sentence door-xs branch-doors) (sentence light-xs branch-lights) crossing-xs)
+end
+
+to validate-corridor-layout [plan]
+  if door-width <= 0.4 or door-width >= 6 [
+    error "door-width must be greater than the 0.4 m body diameter and less than the 6 m corridor width."
+  ]
+
+  let crossings item 2 plan
+  let children filter [p -> is-list? p] (sentence (item 0 plan) (item 1 plan))
+  foreach children [p ->
+    if not member? (first p) crossings [error (word "No crossing at x=" (first p) " for branch feature " p ".")]
+  ]
+  if door-width >= (2 * feature-half-width) and not empty? filter [p -> is-list? p] (item 0 plan) [
+    error "A door on a vertical corridor must be narrower than the 4 m corridor. Reduce door-width."
+  ]
+  validate-feature-spacing (corridor-features plan false) 1 59 "main corridor (x)"
+  foreach crossings [branch ->
+    let features corridor-features plan branch
+    ; Setup validates before world globals have been reset. The fixed
+    ; geometry has exit planes at 1/23 and a main walkway from 9 to 15.
+    validate-feature-spacing (filter [f -> first f < 12] features) 1 9 (word "lower branch at x=" branch " (y)")
+    validate-feature-spacing (filter [f -> first f >= 12] features) 15 23 (word "upper branch at x=" branch " (y)")
+  ]
+end
+
+to validate-feature-spacing [features low-end high-end axis-name]
+  let previous-edge low-end
+  let previous-name "the corridor end"
+  foreach (sort-by [[a b] -> first a < first b] features) [feature ->
+    let x first feature
+    let half-span item 1 feature
+    let feature-name (word (item 2 feature) " at " x " m")
+    if x - half-span < low-end + 1 or x + half-span > high-end - 1 [
+      error (word axis-name ": place " (item 2 feature) " between " (low-end + 1 + half-span)
+        " and " (high-end - 1 - half-span) " m.")
+    ]
+    if x - half-span - previous-edge < 1 - 1e-10 [
+      error (word feature-name " is too close to " previous-name
+        ". Leave at least 1 m between their edges.")
+    ]
+    set previous-edge x + half-span
+    set previous-name feature-name
+  ]
+end
+
+; [coordinate along this corridor, half-span, name] for validation and removal.
+to-report corridor-features [plan branch]
+  let features []
+  (foreach plan ["Door" "Traffic light" "90° crossing"] (list 0 feature-half-width feature-half-width) [[entries kind half-span] ->
+    foreach entries [p ->
+      ifelse is-number? p [
+        if branch = false [set features lput (list p half-span kind) features]
+      ] [
+        if first p = branch [set features lput (list (last p) half-span kind) features]
+      ]
+    ]
+  ])
+  report features
+end
+
+to-report layout-positions [entry field-name]
+  let positions []
+  let message ifelse-value (field-name = "crossing-positions")
+    ["Use x coordinates for crossings, for example 12 36."]
+    [(word "Use x for the main corridor or [branch-x y] for a vertical corridor in " field-name ".")]
+  carefully [set positions read-from-string (word "[" entry "]")] [error message]
+  foreach positions [p ->
+    if not is-number? p [
+      if field-name = "crossing-positions" or not is-list? p [error message]
+      if length p != 2 or not empty? filter [n -> not is-number? n] p [error message]
+    ]
+  ]
+  report sorted-layout-positions positions
+end
+
+to-report sorted-layout-positions [positions]
+  let main sort filter [p -> is-number? p] positions
+  let children filter [p -> is-list? p] positions
+  report sentence main (sort-by [[a b] ->
+    ifelse-value (first a = first b) [last a < last b] [first a < first b]] children)
+end
+
+to build-corridor-layout
+  set wall-segments []
+  ; Leave a gap in BOTH corridor walls at each crossing. Four perpendicular
+  ; wall pieces then guide the vertical stream through the open intersection.
+  let start-x 0
+  foreach crossing-xs [x ->
+    let lo x - feature-half-width
+    let hi x + feature-half-width
+    add-hall-walls start-x lo
+    set wall-segments (sentence wall-segments (list
+      (list lo 0 lo hall-bottom) (list hi 0 hi hall-bottom)
+      (list lo hall-top lo max-pycor) (list hi hall-top hi max-pycor)))
+    set start-x hi
+  ]
+  add-hall-walls start-x hall-length
+  let middle-y (hall-bottom + hall-top) / 2
+  foreach door-xs [x ->
+    set wall-segments (sentence wall-segments (list
+      (list x hall-bottom x (middle-y - door-gap / 2))
+      (list x (middle-y + door-gap / 2) x hall-top)))
+  ]
+  foreach branch-doors [p ->
+    let x first p
+    let y last p
+    set wall-segments (sentence wall-segments (list
+      (list (x - feature-half-width) y (x - door-gap / 2) y)
+      (list (x + door-gap / 2) y (x + feature-half-width) y)))
+  ]
+
+  ask patches [
+    let in-hall? pycor >= hall-bottom and pycor <= hall-top
+    let in-branch? not empty? filter [x -> abs (pxcor - x) <= feature-half-width] crossing-xs
+    set pcolor ifelse-value (in-hall? or in-branch?) [white] [gray - 2]
+    if in-hall? and not empty? filter [x -> abs (pxcor - x) <= feature-half-width] light-xs [
+      set pcolor gray + 2
+    ]
+    if in-branch? and not empty? filter [p ->
+        abs (pxcor - first p) <= feature-half-width and abs (pycor - last p) <= feature-half-width] branch-lights [
+      set pcolor gray + 2
+    ]
+  ]
+  draw-walls black
+end
+
+to add-hall-walls [from-x to-x]
+  set wall-segments (sentence wall-segments (list
+    (list from-x hall-bottom to-x hall-bottom)
+    (list from-x hall-top to-x hall-top)))
+end
+
+to paint-corridor-signals
+  let signal-color ifelse-value lights-green? [green] [red]
+  foreach light-xs [x ->
+    foreach (list (round (x - feature-half-width)) (round (x + feature-half-width))) [curb-x ->
+      ask patch curb-x (hall-bottom - 1) [set pcolor signal-color]
+      ask patch curb-x (hall-top + 1) [set pcolor signal-color]
+    ]
+  ]
+  foreach branch-lights [p ->
+    let x first p
+    let y last p
+    foreach (list (round (y - feature-half-width)) (round (y + feature-half-width))) [curb-y ->
+      ; Use the first patch outside each wall, even for decimal centres.
+      ; This keeps the lamp out of a neighbouring branch's walking space.
+      ask patch (ceiling (x - feature-half-width) - 1) curb-y [set pcolor signal-color]
+      ask patch (floor (x + feature-half-width) + 1) curb-y [set pcolor signal-color]
+    ]
+  ]
+end

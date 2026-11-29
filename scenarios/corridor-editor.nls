@@ -1,0 +1,106 @@
+; Interface mouse tool. Accept one placement per press, including when the
+; user holds the button or drags across several patches.
+globals [layout-mouse-held? placement-status]
+
+to edit-layout
+  if not is-list? door-xs [
+    carefully [setup] [set placement-status error-message stop]
+  ]
+  ifelse mouse-down? [
+    if not layout-mouse-held? and mouse-inside? [
+      edit-corridor-at placement-tool mouse-xcor mouse-ycor
+    ]
+    ; A successful pre-run edit calls setup, which resets this flag.
+    set layout-mouse-held? true
+  ] [set layout-mouse-held? false]
+  wait 0.02
+end
+
+to edit-corridor-at [selected-tool click-x click-y]
+  let plan []
+  let action ""
+  carefully [
+    set plan layout-inputs
+    let kinds ["Door" "Traffic light" "90° crossing"]
+    let branch false
+    let along click-x
+    if click-y < hall-bottom or click-y > hall-top [
+      ; Look at the draft so a newly added crossing is immediately editable.
+      let arms filter [x -> abs (click-x - x) <= feature-half-width] (item 2 plan)
+      if empty? arms [error "Click inside the main corridor or a vertical corridor."]
+      if selected-tool = "90° crossing" [error "Place crossings on the main corridor."]
+      set branch first arms
+      set along click-y
+    ]
+    let coordinate round along
+    let kind selected-tool
+    ifelse selected-tool = "Remove" [
+      ; A road or crossing can be selected anywhere across its width.
+      ; Give the narrow line of a door a half-patch click target.
+      let hits filter [f -> abs (along - first f) <= max (list 0.5 (item 1 f))] (corridor-features plan branch)
+      if empty? hits [error "No feature here. Click a door, road, or crossing to remove it."]
+      let hit first sort-by [[a b] -> abs (along - first a) < abs (along - first b)] hits
+      set kind last hit
+      set coordinate first hit
+      let slot position kind kinds
+      let entry ifelse-value (branch = false) [coordinate] [(list branch coordinate)]
+      set plan replace-item slot plan (remove entry (item slot plan))
+      if kind = "90° crossing" [
+        ; Removing a crossing also removes both arms and their features.
+        foreach [0 1] [i ->
+          set plan replace-item i plan (filter [p -> is-number? p or first p != coordinate] (item i plan))
+        ]
+      ]
+      set action (word "Removed " kind)
+    ] [
+      let slot position kind kinds
+      if slot = false [error "Choose Door, Traffic light, 90° crossing, or Remove."]
+      let entry ifelse-value (branch = false) [coordinate] [(list branch coordinate)]
+      set plan replace-item slot plan (sorted-layout-positions (lput entry (item slot plan)))
+      set action kind
+    ]
+    set action ifelse-value (branch = false)
+      [(word action " at x=" coordinate " m.")]
+      [(word action " at x=" branch ", y=" coordinate " m.")]
+    validate-corridor-layout plan
+  ] [set placement-status error-message stop]
+
+  ; The input fields retain the layout across setup and remain available
+  ; for exact decimal coordinates. Only change them after full validation.
+  set door-positions positions-as-text (item 0 plan)
+  set light-positions positions-as-text (item 1 plan)
+  set crossing-positions positions-as-text (item 2 plan)
+  ifelse elapsed-seconds = 0 and not any? pedestrians [
+    setup
+    set placement-status action
+  ] [
+    let pending? plan != active-corridor-layout
+    draw-planned-features plan pending?
+    set placement-status ifelse-value pending?
+      [(word action " Click setup to apply and start a fresh run.")]
+      ["The edited layout matches the current run."]
+  ]
+  display
+end
+
+to-report positions-as-text [centres]
+  ; Strip only the outer brackets, preserving any [branch-x y] entries.
+  report but-first but-last (word "" centres)
+end
+
+to draw-planned-features [plan pending?]
+  ; Mark horizontal features along the top and branch features at their
+  ; coordinates, without consuming any simulation randomness.
+  foreach sort (patches with [plabel != ""]) [p -> ask p [set plabel ""]]
+  if not pending? [stop]
+  (foreach plan ["D" "L" "+"] [[centres mark] ->
+    foreach centres [entry ->
+      let marker-patch ifelse-value (is-number? entry)
+        [patch (round entry) max-pycor] [patch (round first entry) (round last entry)]
+      ask marker-patch [
+        set plabel-color ifelse-value (pcolor = white) [black] [white]
+        set plabel mark
+      ]
+    ]
+  ])
+end

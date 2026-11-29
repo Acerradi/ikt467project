@@ -1,0 +1,210 @@
+; The layout is captured at setup. All streams share the same pedestrian
+; forces, wall geometry and simultaneous integration step.
+globals [
+  door-xs light-xs crossing-xs door-gap
+  branch-doors branch-lights   ; [branch x, feature y] pairs
+  lights-green? signal-timer
+  horizontal-arrivals vertical-arrivals
+]
+
+pedestrians-own [
+  crossing-x             ; false for the main hall, branch centre for a vertical walker
+  recovering-route?      ; keep a return waypoint until clear of the corner
+]
+
+to setup
+  let plan corridor-layout-plan
+  clear-all
+  ped-init-constants
+  checks-reset
+  stats-reset
+  set door-xs filter is-number? (item 0 plan)
+  set light-xs filter is-number? (item 1 plan)
+  set branch-doors filter is-list? (item 0 plan)
+  set branch-lights filter is-list? (item 1 plan)
+  set crossing-xs item 2 plan
+  set door-gap door-width
+  set hall-length 60
+  set hall-bottom 9
+  set hall-top 15
+  set open-left 1
+  set open-right hall-length - 1
+  resize-world 0 hall-length 0 24
+  set-topology false false
+  set lights-green? start-green?
+  set layout-mouse-held? false
+  set placement-status "Choose a feature and turn on Edit layout."
+  build-corridor-layout
+  paint-corridor-signals
+  random-seed simulation-seed
+  reset-ticks
+end
+
+to go
+  ped-check-parameters
+  if horizontal-rate < 0 or vertical-rate < 0 [error "Arrival rates must be nonnegative."]
+  let signals? not (empty? light-xs and empty? branch-lights)
+  if signals? and switch-time <= 0 [error "The light phase duration must be positive."]
+  let requested-dt dt
+  let end-time elapsed-seconds + requested-dt
+  repeat random-poisson (horizontal-rate * dt) [spawn-horizontal]
+  foreach crossing-xs [x -> repeat random-poisson (vertical-rate * dt) [spawn-vertical x]]
+  ; Arrivals are sampled once per requested step. If a signal changes during
+  ; the step, finish the old phase first, then use the new phase for the rest.
+  carefully [
+    if signals? [advance-signals]
+    while [elapsed-seconds < end-time - 1e-10] [
+      set dt end-time - elapsed-seconds
+      if signals? [set dt min (list dt (switch-time - signal-timer))]
+      foreach sort pedestrians [p -> ask p [prepare-corridor-route]]
+      ped-step
+      if run-checks? [checks-update]
+      if signals? [
+        set signal-timer signal-timer + dt
+        advance-signals
+      ]
+    ]
+  ] [set dt requested-dt error error-message]
+  set dt requested-dt
+end
+
+to advance-signals
+  if signal-timer < switch-time - 1e-10 [stop]
+  while [signal-timer >= switch-time - 1e-10] [
+    set lights-green? not lights-green?
+    set signal-timer max (list 0 (signal-timer - switch-time))
+  ]
+  paint-corridor-signals
+  foreach sort pedestrians [p -> ask p [prepare-corridor-route]]
+end
+
+to spawn-horizontal
+  spawn-corridor-pedestrian false
+end
+
+to spawn-vertical [branch-x]
+  if not member? branch-x crossing-xs [error "Choose the centre of a configured crossing."]
+  spawn-corridor-pedestrian branch-x
+end
+
+to spawn-corridor-pedestrian [branch-x]
+  let direction ifelse-value (random 2 = 0) [1] [-1]
+  let vertical? is-number? branch-x
+  let low-exit ifelse-value vertical? [1] [open-left]
+  let high-exit ifelse-value vertical? [max-pycor - 1] [open-right]
+  let from-pos ifelse-value (direction = 1) [low-exit] [high-exit]
+  let to-pos ifelse-value (direction = 1) [high-exit] [low-exit]
+  let lo hall-bottom + 0.5
+  let hi hall-top - 0.5
+  if vertical? [
+    set lo branch-x - feature-half-width + 0.5
+    set hi branch-x + feature-half-width - 0.5
+  ]
+  let spot try-place [-> ifelse-value vertical? [(list random-between lo hi from-pos)]
+                                               [(list from-pos random-between lo hi)]] 20
+  if spot = false [set blocked-spawn-count blocked-spawn-count + 1 stop]
+  let across random-between lo hi
+  let goal ifelse-value vertical? [(list across to-pos)] [(list to-pos across)]
+  create-pedestrians 1 [
+    initialize-pedestrian (first spot) (last spot) (first goal) (last goal) direction
+    set crossing-x branch-x
+    set recovering-route? false
+    if vertical? [set color ifelse-value (direction = 1) [green - 1] [violet]]
+    prepare-corridor-route
+    update-desired-direction
+    set heading atan ex ey
+  ]
+  set spawned-count spawned-count + 1
+end
+
+to update-corridor-stop [branch-x target-along]
+  set stop-x false
+  set stop-y false
+  set stop-direction 0
+  if lights-green? [stop]
+  let vertical? is-number? branch-x
+  let along ifelse-value vertical? [ycor] [xcor]
+  if along = target-along [stop]
+  let direction ifelse-value (target-along > along) [1] [-1]
+  let lights ifelse-value vertical? [branch-ordinates branch-lights branch-x] [light-xs]
+  ; Ignore curbs already passed and lights beyond the end of this route leg.
+  let offset direction * (feature-half-width + body-radius)
+  let ahead filter [c -> (c - offset - along) * direction >= -1e-10 and
+                         (target-along - (c - offset)) * direction >= 0] lights
+  if not empty? ahead [
+    let curb (ifelse-value (direction = 1) [first ahead] [last ahead]) - offset
+    ifelse vertical? [set stop-y curb] [set stop-x curb]
+    if recovering-route? [set stop-direction direction]
+  ]
+end
+
+to prepare-corridor-route
+  let vertical? is-number? crossing-x
+  let middle-y (hall-top + hall-bottom) / 2
+  let half-span ifelse-value vertical? [feature-half-width] [(hall-top - hall-bottom) / 2]
+  let side-offset ifelse-value vertical? [abs (xcor - crossing-x)] [abs (ycor - middle-y)]
+  if side-offset > half-span [set recovering-route? true]
+  if side-offset < half-span - 0.5 [set recovering-route? false]
+
+  let leg-branch crossing-x
+  let target-x goal-x
+  let target-y goal-y
+  if recovering-route? [
+    ; First get out of a wrong arm, then follow the main hall back to the
+    ; assigned intersection. Use the doors and lights on that actual leg.
+    ifelse vertical? and not ((ycor < hall-bottom or ycor > hall-top) and side-offset > half-span) [
+      set leg-branch false
+      set target-x crossing-x
+      set target-y max (list (hall-bottom + 0.5) (min (list (hall-top - 0.5) ycor)))
+    ] [
+      if not empty? crossing-xs [
+        set leg-branch first sort-by [[a b] -> abs (a - xcor) < abs (b - xcor)] crossing-xs
+        set target-x leg-branch
+        set target-y middle-y
+      ]
+    ]
+  ]
+  ifelse is-number? leg-branch [
+    let doors branch-ordinates branch-doors leg-branch
+    let local-route door-route-on-axis doors leg-branch ycor xcor target-y target-x
+    set waypoints map reverse local-route
+    update-corridor-stop leg-branch target-y
+  ] [
+    set waypoints door-route-on-axis door-xs middle-y xcor ycor target-x target-y
+    update-corridor-stop false target-x
+  ]
+  if recovering-route? [set waypoints lput (list target-x target-y) waypoints]
+end
+
+to-report branch-ordinates [features branch-x]
+  report map last (filter [f -> first f = branch-x] features)
+end
+
+; In corridor-local coordinates, a waypoint is [distance along, across].
+; Intersect the current route with the next door and clear both posts.
+to-report door-route-on-axis [doors centre along across target-along target-across]
+  let between-doors filter [c -> (c - along) * (target-along - c) > 0] doors
+  if empty? between-doors [report []]
+  let plane ifelse-value (target-along > along) [first between-doors] [last between-doors]
+  let route-across across + (target-across - across) * (plane - along) / (target-along - along)
+  let span door-gap / 2 - body-radius
+  let target max (list (centre - span) (min (list (centre + span) route-across)))
+  report (list (list plane target))
+end
+
+to scenario-exit-check
+  let low-exit 1
+  let high-exit max-pycor - 1
+  ifelse is-number? crossing-x [
+    let own-branch? abs (next-x - crossing-x) <= feature-half-width
+    let at-goal-end? ifelse-value (travel-direction = 1) [next-y >= high-exit] [next-y <= low-exit]
+    let past-start? ifelse-value (travel-direction = 1) [next-y < low-exit] [next-y > high-exit]
+    set reached-goal? reached-goal? or (at-goal-end? and own-branch?)
+    set returned? past-start? or (at-goal-end? and not own-branch?) or next-x < open-left or next-x > open-right
+    if reached-goal? [set vertical-arrivals vertical-arrivals + 1]
+  ] [
+    x-walkway-exit-check
+    if next-y < low-exit or next-y > high-exit [set returned? true]
+    if reached-goal? [set horizontal-arrivals horizontal-arrivals + 1]
+  ]
+end

@@ -16,6 +16,18 @@ The pedestrian model is a module that each scenario includes:
 | `scenarios/Door.nlogox` | Corridor split by a wall with one door, crowds on one or both sides |
 | `scenarios/TrafficLight.nlogox` | Walkway crossing a road with a light (colour + `switch-time`) |
 | `scenarios/Crossing.nlogox` | Horizontal and vertical corridors crossing at right angles |
+| [ConfigurableCorridor.nlogox](scenarios/ConfigurableCorridor.nlogox) | A 60 m corridor with doors, traffic lights and perpendicular pedestrian crossings at positions you choose |
+
+In the configurable corridor, choose **Door**, **Traffic light** or **90° crossing**
+from **placement-tool** and turn on **Edit layout**. Add a crossing on the main
+corridor, then click either vertical arm to place a door or light across it.
+Doors and lights can also go on the main corridor. Choose **Remove** to delete
+a feature. Removing a crossing also removes its branch features. Turn off **Edit layout** and click **go**
+to run. If the simulation has already started, clicks preview a new layout.
+Pause and click **setup** to apply it and start a fresh run. The position
+fields also accept exact distances in metres, including `[branch-x y]` for a
+door or light on a vertical arm. All lights follow the same
+cycle, and `vertical-rate` applies separately to each crossing.
 
 Each model starts with, for example,
 `__includes [ "../core/pedestrians.nls" "../core/contact.nls" "../core/checks.nls" "../core/stats.nls" ]`
@@ -64,8 +76,9 @@ production tests require the constraint to remain enabled. Invalid manual
 placements closer than the minimum are rejected. `contact-solver-fallbacks`
 reports any step where the bounded solver had to use a safe stopped state.
 
-Each model has a `run-checks?` switch, check monitors, plots and a BehaviorSpace
-experiment. The door, traffic-light and crossing models also have `log-csv?`
+Each model has a `run-checks?` switch. The four individual scenarios also
+include check monitors, plots and a BehaviorSpace experiment. The door,
+traffic-light and crossing models also have `log-csv?`
 switches. Run an experiment
 headless with, for example:
 

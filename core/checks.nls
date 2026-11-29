@@ -45,8 +45,11 @@ end
 ; Separation uses both the end-of-step snapshot and the swept paths, so a
 ; close approach in the middle of a step is not missed.
 to checks-update
-  set pass-through-events pass-through-events + pass-through-pairs
-  set worst-min-separation min (list worst-min-separation min-pair-separation swept-min-pair-separation)
+  ; Both swept diagnostics need the same pair calculation. Share that pass;
+  ; keep the endpoint snapshot too, preserving its original arithmetic.
+  let swept swept-pair-summary
+  set pass-through-events pass-through-events + item 1 swept
+  set worst-min-separation min (list worst-min-separation min-pair-separation item 0 swept)
   set worst-wall-clearance min (list worst-wall-clearance min-wall-clearance)
   set speed-cap-violations speed-cap-violations + speed-cap-violation-count
 end
@@ -58,28 +61,34 @@ end
 ; Core snapshots actual start/end coordinates before commits/deaths, including
 ; unwrapped end-x at periodic seams. Velocity cannot reconstruct wall contacts.
 to-report pass-through-pairs
-  let events 0
-  foreach last-step-paths [a ->
-    foreach last-step-paths [b ->
-      ; item 0 is who; a < b visits each unordered pair once.
-      if item 0 a < item 0 b and item 1 (swept-pair-info a b)
-        [set events events + 1]
-    ]
-  ]
-  report events
+  report item 1 swept-pair-summary
 end
 
 ; Smallest separation anywhere along the recorded linear motion paths.
 ; Includes pedestrians that arrived and were removed at the end of the step.
 to-report swept-min-pair-separation
+  report item 0 swept-pair-summary
+end
+
+; [minimum distance, deep passes]. The same ordered pairs and unchanged
+; swept-pair-info arithmetic are used for both quantities. No distance
+; cutoff, sampling or cached state between calls is involved.
+to-report swept-pair-summary
   let closest 1e9
-  foreach last-step-paths [a ->
-    foreach last-step-paths [b ->
-      if item 0 a < item 0 b
-        [set closest min (list closest item 0 (swept-pair-info a b))]
+  let events 0
+  let remaining sort-by [[a b] -> item 0 a < item 0 b] last-step-paths
+  while [not empty? remaining] [
+    let a first remaining
+    set remaining but-first remaining
+    foreach remaining [b ->
+      if item 0 a < item 0 b [
+        let info swept-pair-info a b
+        set closest min (list closest item 0 info)
+        if item 1 info [set events events + 1]
+      ]
     ]
   ]
-  report closest
+  report (list closest events)
 end
 
 ; Path rows are [who start-x start-y end-x end-y]. Reports [distance deep-pass?].
@@ -130,13 +139,16 @@ end
 to-report min-pair-separation
   if count pedestrians < 2 [report 1e9]
   let closest 1e9
-  let people sort pedestrians
-  foreach people [a ->
-    foreach people [b ->
-      if [who] of a < [who] of b [
-        let distance-between [separation-from [xcor] of b [ycor] of b] of a
-        set closest min (list closest distance-between)
-      ]
+  ; Snapshot coordinates once, in the same who order as the original loop.
+  let remaining map [p -> [(list xcor ycor)] of p] sort pedestrians
+  while [not empty? remaining] [
+    let a first remaining
+    set remaining but-first remaining
+    foreach remaining [b ->
+      let delta-x item 0 a - item 0 b
+      if active-periodic? [set delta-x periodic-delta-x delta-x]
+      let distance-between vector-length delta-x (item 1 a - item 1 b)
+      set closest min (list closest distance-between)
     ]
   ]
   report closest
@@ -145,11 +157,14 @@ end
 ; Pairs whose drawn circles (diameter 2 body-radius) overlap now.
 to-report overlap-pair-count
   let overlaps 0
-  let people sort pedestrians
-  foreach people [a ->
-    foreach people [b ->
-      if [who] of a < [who] of b and
-        [separation-from [xcor] of b [ycor] of b] of a < 2 * body-radius
+  let remaining map [p -> [(list xcor ycor)] of p] sort pedestrians
+  while [not empty? remaining] [
+    let a first remaining
+    set remaining but-first remaining
+    foreach remaining [b ->
+      let delta-x item 0 a - item 0 b
+      if active-periodic? [set delta-x periodic-delta-x delta-x]
+      if vector-length delta-x (item 1 a - item 1 b) < 2 * body-radius
         [set overlaps overlaps + 1]
     ]
   ]

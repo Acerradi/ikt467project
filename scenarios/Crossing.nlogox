@@ -221,7 +221,7 @@ end
     <slider x="10" y="520" width="235" height="50" display="corridor-width" variable="corridor-width" min="1" max="10" step="0.5" default="4" direction="Horizontal" units="m" />
     <slider x="10" y="575" width="235" height="50" display="horizontal-rate" variable="horizontal-rate" min="0" max="3" step="0.1" default="0.8" direction="Horizontal" units="attempts/s" />
     <slider x="10" y="630" width="235" height="50" display="vertical-rate" variable="vertical-rate" min="0" max="3" step="0.1" default="0.8" direction="Horizontal" units="attempts/s" />
-    <switch x="10" y="685" width="235" height="40" on="false" variable="two-way?" display="two-way?" />
+    <switch x="10" y="685" width="235" height="40" on="true" variable="two-way?" display="two-way?" />
     <monitor x="265" y="494" width="150" height="55" display="simulated seconds" precision="2" fontSize="11">elapsed-seconds</monitor>
     <monitor x="425" y="494" width="150" height="55" display="walking" precision="0" fontSize="11">count pedestrians</monitor>
     <monitor x="585" y="494" width="150" height="55" display="arrived" precision="0" fontSize="11">arrived-count</monitor>
@@ -273,8 +273,9 @@ end
 Two corridors (`corridor-width` wide) cross at right angles in a 30 x 30 m
 area. Horizontal walkers (orange right, blue left) and vertical walkers
 (green up, violet down) arrive at `horizontal-rate` and `vertical-rate`
-attempts per second. With `two-way?` off, all walk right or up. The crossing
-is not an object: it is where the two flows share the central square.
+attempts per second. By default, each arrival is equally likely to come from
+either end of its corridor. Turn off `two-way?` for rightward and upward
+traffic only. The two flows share the central square.
 
 ## WHAT TO LOOK FOR
 

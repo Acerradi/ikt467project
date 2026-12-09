@@ -1,0 +1,6 @@
+door_width_m,seed,unique_crossings_60_to_360,pedestrians_per_minute,minimum_swept_separation_m,queue_present_seconds,total_fallback_ticks,ticks,source
+1,2,0,0.0,0.49999999999183675,300,15670,18000,verified archived local-fallback run
+1.2,2,40,8.0,0.49999999936195016,300,13970,18000,new sampled-solver run
+1.5,2,826,165.2,0.49999999999087086,300,6,18000,new sampled-solver run
+2,2,861,172.2,0.49999999999728667,300,0,18000,new sampled-solver run
+3,2,858,171.6,0.5000000000002384,295,0,18000,new sampled-solver run

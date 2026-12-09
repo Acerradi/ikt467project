@@ -1,0 +1,6 @@
+width_m,measurement_minutes,runs,seed_2_crossings,seed_2_people_per_min,mean_people_per_min,min_people_per_min,max_people_per_min
+1.0,5,1,0,0.0,0.0,0.0,0.0
+1.2,5,1,40,8.0,8.0,8.0,8.0
+1.5,5,1,826,165.2,165.2,165.2,165.2
+2.0,5,1,861,172.2,172.2,172.2,172.2
+3.0,5,1,858,171.6,171.6,171.6,171.6

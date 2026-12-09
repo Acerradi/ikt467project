@@ -1,0 +1,9 @@
+spawn_rate,seed,red_at_s,eligible,stuck,cleared,retreated,phase_with_stuck,source
+3.0,2,40,19,0,19,0,0,archived natural tick trace
+3.0,2,80,14,0,14,0,0,archived natural tick trace
+3.0,2,120,20,1,19,0,1,archived natural tick trace
+3.0,2,160,21,0,21,0,0,archived natural tick trace
+3.0,2,200,9,0,9,0,0,archived natural tick trace
+3.0,2,240,12,0,12,0,0,archived natural tick trace
+3.0,2,280,13,1,12,0,1,archived natural tick trace
+3.0,2,320,22,0,22,0,0,archived natural tick trace

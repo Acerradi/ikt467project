@@ -1,0 +1,9 @@
+spawn_rate,seed,red_at_s,eligible,stuck,cleared,retreated,phase_with_stuck,source
+2.5,42,40,13,0,13,0,0,observed
+2.5,42,80,9,0,9,0,0,observed
+2.5,42,120,7,0,7,0,0,observed
+2.5,42,160,16,0,16,0,0,observed
+2.5,42,200,10,0,10,0,0,observed
+2.5,42,240,12,0,12,0,0,observed
+2.5,42,280,7,0,7,0,0,observed
+2.5,42,320,17,1,16,0,1,observed

@@ -1,0 +1,8 @@
+spawn_rate_attempts_per_second,runs,completed_red_phases,empty_red_phases,red_phases_with_blockage,red_phases_with_blockage_percent,runs_with_blockage,pedestrian_crossing_opportunities,pedestrians_blocked,pedestrian_blockage_percent,pedestrians_cleared,pedestrians_retreated
+0.0,10,80,80,0,0.0,0,0,0,NA,0,0
+0.5,10,80,7,0,0.0,0,197,0,0.0,197,0
+1.0,10,80,1,0,0.0,0,382,0,0.0,382,0
+1.5,10,80,0,0,0.0,0,588,0,0.0,588,0
+2.0,10,80,0,3,3.75,2,749,3,0.400534,746,0
+2.5,10,80,0,7,8.75,5,974,7,0.718686,967,0
+3.0,10,80,0,11,13.75,7,1205,14,1.161826,1191,0
